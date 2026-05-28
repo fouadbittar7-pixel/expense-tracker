@@ -1,17 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import {
   Download, Mail, CircleCheck, LoaderCircle,
-  RefreshCw, Link2Off, CloudUpload,
+  RefreshCw, Link2Off, CloudUpload, Eye, CalendarDays,
 } from "lucide-react";
-import { Expense } from "../../types/expense";
+import { Expense, Category, CATEGORIES, CATEGORY_BG } from "../../types/expense";
 import {
-  ExportTemplate, applyTemplate, performDownload,
-  addHistory, getIntegrations, connectIntegration,
+  ExportTemplate, ExportFilters, applyTemplate, applyExportFilters,
+  performDownload, addHistory, getIntegrations, connectIntegration,
   disconnectIntegration, markSynced, Integration,
 } from "../../utils/exportCloud";
-import { formatCurrency, todayISO } from "../../utils/format";
+import { formatCurrency, formatDate, todayISO } from "../../utils/format";
 
 interface Props {
   expenses: Expense[];
@@ -48,15 +48,46 @@ function useIntegrations() {
   return { map, refresh };
 }
 
-export default function DestinationsTab({ expenses, template, onSwitchTemplates, onExported }: Props) {
-  const data = template ? applyTemplate(expenses, template) : expenses;
-  const total = data.reduce((s, e) => s + e.amount, 0);
+const PREVIEW_LIMIT = 5;
 
-  const [email, setEmail]               = useState("");
-  const [emailState, setEmailState]     = useState<"idle" | "sending" | "sent">("idle");
-  const [connecting, setConnecting]     = useState<string | null>(null);
-  const [syncing, setSyncing]           = useState<string | null>(null);
-  const { map: integrations, refresh }  = useIntegrations();
+export default function DestinationsTab({ expenses, template, onSwitchTemplates, onExported }: Props) {
+  const [dateFrom, setDateFrom]           = useState("");
+  const [dateTo, setDateTo]               = useState("");
+  const [selectedCats, setSelectedCats]   = useState<Set<Category>>(() => new Set(CATEGORIES));
+  const [showPreview, setShowPreview]     = useState(false);
+  const [email, setEmail]                 = useState("");
+  const [emailState, setEmailState]       = useState<"idle" | "sending" | "sent">("idle");
+  const [connecting, setConnecting]       = useState<string | null>(null);
+  const [syncing, setSyncing]             = useState<string | null>(null);
+  const { map: integrations, refresh }    = useIntegrations();
+
+  const allCatsSelected = selectedCats.size === CATEGORIES.length;
+  const hasActiveFilters = !!(dateFrom || dateTo || !allCatsSelected);
+
+  const exportFilters: ExportFilters = useMemo(() => ({
+    dateFrom,
+    dateTo,
+    categories: allCatsSelected ? null : [...selectedCats],
+  }), [dateFrom, dateTo, selectedCats, allCatsSelected]);
+
+  // Filter first by date/category, then apply template (sort + limit)
+  const filteredBase = useMemo(() => applyExportFilters(expenses, exportFilters), [expenses, exportFilters]);
+  const data  = useMemo(() => template ? applyTemplate(filteredBase, template) : filteredBase, [filteredBase, template]);
+  const total = useMemo(() => data.reduce((s, e) => s + e.amount, 0), [data]);
+
+  function toggleCategory(cat: Category) {
+    setSelectedCats((prev) => {
+      const next = new Set(prev);
+      next.has(cat) ? next.delete(cat) : next.add(cat);
+      return next;
+    });
+  }
+
+  function clearFilters() {
+    setDateFrom("");
+    setDateTo("");
+    setSelectedCats(new Set(CATEGORIES));
+  }
 
   async function handleDownload(fmt: string) {
     const name = `${template?.id ?? "expenses"}-${todayISO()}`;
@@ -92,12 +123,15 @@ export default function DestinationsTab({ expenses, template, onSwitchTemplates,
     addHistory({ templateName: template?.name ?? "Manual", destination: svc.name, format: template?.format.toUpperCase() ?? "CSV", recordCount: data.length, totalAmount: total, timestamp: new Date().toISOString() });
     setSyncing(null);
     onExported();
-    // Simulate actual file download too
     performDownload(data, template?.format ?? "csv", name);
   }
 
+  const previewRows = data.slice(0, PREVIEW_LIMIT);
+  const overflow    = data.length - previewRows.length;
+
   return (
     <div className="p-6 space-y-7">
+
       {/* Template banner */}
       <div className="flex items-center justify-between py-2 px-3.5 bg-indigo-50 rounded-xl border border-indigo-100">
         <div className="flex items-center gap-2">
@@ -112,13 +146,133 @@ export default function DestinationsTab({ expenses, template, onSwitchTemplates,
               </div>
             </>
           ) : (
-            <span className="text-sm text-indigo-700">No template selected</span>
+            <span className="text-sm text-indigo-700">No template — exporting all expenses</span>
           )}
         </div>
         <button onClick={onSwitchTemplates} className="text-xs font-medium text-indigo-600 hover:text-indigo-800">
           Change
         </button>
       </div>
+
+      {/* Filters */}
+      <Section title="Refine Export" icon={<CalendarDays size={14} />}>
+        {/* Date range */}
+        <div className="flex gap-2 mb-3">
+          <div className="flex-1">
+            <label className="block text-[10px] font-semibold text-gray-400 uppercase tracking-wide mb-1">From</label>
+            <input
+              type="date"
+              value={dateFrom}
+              max={dateTo || todayISO()}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="w-full px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
+            />
+          </div>
+          <div className="flex-1">
+            <label className="block text-[10px] font-semibold text-gray-400 uppercase tracking-wide mb-1">To</label>
+            <input
+              type="date"
+              value={dateTo}
+              min={dateFrom || undefined}
+              max={todayISO()}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="w-full px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
+            />
+          </div>
+        </div>
+
+        {/* Category chips */}
+        <div className="flex flex-wrap gap-1.5 mb-3">
+          {CATEGORIES.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => toggleCategory(cat)}
+              className={`text-[11px] px-2.5 py-1 rounded-full border font-medium transition-colors ${
+                selectedCats.has(cat)
+                  ? "border-indigo-400 bg-indigo-50 text-indigo-700"
+                  : "border-gray-200 text-gray-400 hover:border-gray-300"
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+          <button
+            onClick={() => setSelectedCats(allCatsSelected ? new Set() : new Set(CATEGORIES))}
+            className="text-[11px] px-2.5 py-1 rounded-full border border-dashed border-gray-300 text-gray-400 hover:border-indigo-400 hover:text-indigo-600 transition-colors font-medium"
+          >
+            {allCatsSelected ? "None" : "All"}
+          </button>
+          {hasActiveFilters && (
+            <button
+              onClick={clearFilters}
+              className="text-[11px] px-2.5 py-1 rounded-full text-rose-500 hover:text-rose-700 font-medium transition-colors"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        {/* Preview bar */}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-medium">
+              {data.length} record{data.length !== 1 ? "s" : ""}
+            </span>
+            {data.length > 0 && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-medium">
+                {formatCurrency(total)}
+              </span>
+            )}
+            {data.length === 0 && (
+              <span className="text-[11px] text-rose-500 font-medium">No matching expenses</span>
+            )}
+          </div>
+          {data.length > 0 && (
+            <button
+              onClick={() => setShowPreview(!showPreview)}
+              className="flex items-center gap-1 text-[11px] text-gray-400 hover:text-gray-600 transition-colors"
+            >
+              <Eye size={12} />
+              {showPreview ? "Hide" : "Preview"}
+            </button>
+          )}
+        </div>
+
+        {/* Mini preview table */}
+        {showPreview && data.length > 0 && (
+          <div className="mt-2 rounded-lg border border-gray-100 overflow-hidden text-xs">
+            <table className="w-full">
+              <thead>
+                <tr className="bg-gray-50">
+                  <th className="text-left px-3 py-1.5 text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Date</th>
+                  <th className="text-left px-3 py-1.5 text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Category</th>
+                  <th className="text-right px-3 py-1.5 text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-50">
+                {previewRows.map((e) => (
+                  <tr key={e.id} className="hover:bg-gray-50/60">
+                    <td className="px-3 py-1.5 text-gray-500 whitespace-nowrap">{formatDate(e.date)}</td>
+                    <td className="px-3 py-1.5">
+                      <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${CATEGORY_BG[e.category]}`}>
+                        {e.category}
+                      </span>
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-semibold text-gray-800 tabular-nums">
+                      {formatCurrency(e.amount)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {overflow > 0 && (
+              <p className="text-center text-[10px] text-gray-400 py-1.5 bg-gray-50 border-t border-gray-100">
+                +{overflow} more · all {data.length} will be exported
+              </p>
+            )}
+          </div>
+        )}
+      </Section>
 
       {/* Download */}
       <Section title="Download Locally" icon={<Download size={14} />}>
@@ -127,7 +281,8 @@ export default function DestinationsTab({ expenses, template, onSwitchTemplates,
             <button
               key={fmt}
               onClick={() => handleDownload(fmt)}
-              className="flex-1 py-2 rounded-lg border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50 hover:border-gray-300 uppercase transition-colors"
+              disabled={data.length === 0}
+              className="flex-1 py-2 rounded-lg border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50 hover:border-gray-300 uppercase transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {fmt}
             </button>
@@ -147,7 +302,7 @@ export default function DestinationsTab({ expenses, template, onSwitchTemplates,
           />
           <button
             onClick={handleEmail}
-            disabled={!email || emailState !== "idle"}
+            disabled={!email || emailState !== "idle" || data.length === 0}
             className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
               emailState === "sent"
                 ? "bg-emerald-600 text-white"
@@ -174,7 +329,7 @@ export default function DestinationsTab({ expenses, template, onSwitchTemplates,
       <Section title="Cloud Integrations" icon={<CloudUpload size={14} />}>
         <div className="space-y-2.5">
           {CLOUD_SERVICES.map((svc) => {
-            const conn = integrations[svc.id];
+            const conn         = integrations[svc.id];
             const isConnecting = connecting === svc.id;
             const isSyncing    = syncing    === svc.id;
             return (
@@ -198,7 +353,7 @@ export default function DestinationsTab({ expenses, template, onSwitchTemplates,
                     <>
                       <button
                         onClick={() => handleSync(svc)}
-                        disabled={isSyncing}
+                        disabled={isSyncing || data.length === 0}
                         className="flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-60"
                       >
                         {isSyncing ? <LoaderCircle size={12} className="animate-spin" /> : <RefreshCw size={12} />}
@@ -245,6 +400,7 @@ function Section({ title, icon, children }: { title: string; icon: React.ReactNo
 }
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 function timeAgoShort(iso: string): string {
   const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
   if (m < 1) return "just now";
