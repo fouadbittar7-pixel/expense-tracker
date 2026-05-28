@@ -23,6 +23,7 @@ import ExpenseList from "./components/ExpenseList";
 import FilterBar from "./components/FilterBar";
 import ExpenseForm from "./components/ExpenseForm";
 import Modal from "./components/Modal";
+import ExportHub from "./components/ExportHub";
 import ToastContainer, { ToastData } from "./components/Toast";
 
 const DEFAULT_FILTERS: FilterState = {
@@ -39,7 +40,8 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<"dashboard" | "expenses">(
     "dashboard"
   );
-  const [showModal, setShowModal] = useState(false);
+  const [showModal, setShowModal]       = useState(false);
+  const [showExportHub, setShowExportHub] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [toasts, setToasts] = useState<ToastData[]>([]);
@@ -118,6 +120,7 @@ export default function Home() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onAddExpense={openAdd}
+        onExportShare={() => setShowExportHub(true)}
       />
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
@@ -213,6 +216,10 @@ export default function Home() {
             initial={editingExpense}
           />
         </Modal>
+      )}
+
+      {showExportHub && (
+        <ExportHub expenses={expenses} onClose={() => setShowExportHub(false)} />
       )}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
